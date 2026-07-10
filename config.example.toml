@@ -1,0 +1,55 @@
+# ─────────────────────────────────────────────────────────────────────
+# Olympus configuration — every knob the app has lives in this file.
+#
+# Copy to ./config.toml (or ~/.olympus/config.toml, created automatically
+# on first run) and edit. Apply changes with the "Reload from disk" /
+# "Save & apply" buttons in the UI, or send SIGHUP in headless mode.
+# ─────────────────────────────────────────────────────────────────────
+
+[server]
+host = "127.0.0.1"            # bind address; use "0.0.0.0" to expose on the LAN
+port = 1998                   # API port
+autostart = false             # start the API server as soon as the app launches
+# api_key = "change-me"       # uncomment to require `Authorization: Bearer <key>`
+cors_allowed_origins = ["*"]  # or explicit origins: ["http://localhost:3000"]
+auto_load_on_request = true   # load a model on the fly when a request names it
+max_queue = 32                # 503 when this many generations are already queued
+
+[models]
+dir = "~/.olympus/models"     # where GGUF weights + tokenizers are stored
+default_model = ""            # model id to load at startup, e.g. "qwen2.5-0.5b-instruct"
+
+# Add any GGUF model from the Hugging Face Hub:
+# [[models.custom]]
+# id = "my-hermes"
+# repo = "NousResearch/Hermes-2-Pro-Llama-3-8B-GGUF"
+# file = "Hermes-2-Pro-Llama-3-8B-Q4_K_M.gguf"
+# tokenizer_repo = "NousResearch/Hermes-2-Pro-Llama-3-8B"
+# template = "chatml"          # chatml | llama2 | llama3 | mistral | gemma | zephyr | plain
+# description = "Hermes 2 Pro on Llama 3 8B"
+
+[inference]
+context_length = 0            # tokens of context; 0 = model's native maximum
+temperature = 0.7             # 0 = greedy decoding
+top_p = 0.95                  # nucleus sampling; 1.0 disables
+max_tokens = 512              # default completion budget per request
+repeat_penalty = 1.1          # 1.0 disables
+repeat_last_n = 64            # window the repeat penalty looks at
+seed = 0                      # 0 = random seed per request
+threads = 0                   # CPU threads; 0 = all cores
+system_prompt = "You are a helpful assistant."
+stop = []                     # extra stop strings applied to every request
+
+[download]
+hf_endpoint = "https://huggingface.co"  # point at a mirror if needed
+# hf_token = "hf_..."         # token for gated/private repos
+resume = true                 # resume interrupted downloads (HTTP Range)
+timeout_secs = 30
+
+[ui]
+width = 1120
+height = 720
+accent = "#7c6cf4"            # accent color of the GUI
+
+[log]
+level = "info"                # e.g. "debug", "olympus=debug,tower_http=warn"

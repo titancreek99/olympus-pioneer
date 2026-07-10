@@ -1,0 +1,413 @@
+// Olympus — featherweight local LLM studio.
+import { Button, LineEdit, TextEdit, ListView, ScrollView, CheckBox } from "std-widgets.slint";
+
+export struct ModelRow {
+    id: string,
+    description: string,
+    size: string,
+    status: string,
+    downloaded: bool,
+    downloading: bool,
+    loaded: bool,
+    progress: float,
+}
+
+export struct ChatMsgUi {
+    role: string,
+    text: string,
+}
+
+export global Theme {
+    out property <color> bg: #16161e;
+    out property <color> panel: #1e1e2a;
+    out property <color> panel2: #262636;
+    out property <color> border: #33334a;
+    out property <color> text: #e6e6f0;
+    out property <color> dim: #9a9ab0;
+    in-out property <color> accent: #7c6cf4;
+    out property <color> ok: #4cc38a;
+    out property <color> err: #e5534b;
+}
+
+component SideButton inherits Rectangle {
+    in property <string> label;
+    in property <string> icon;
+    in property <bool> active;
+    callback clicked;
+    height: 42px;
+    border-radius: 8px;
+    background: active ? Theme.panel2 : (touch.has-hover ? Theme.panel : transparent);
+    touch := TouchArea { clicked => { root.clicked(); } }
+    HorizontalLayout {
+        padding-left: 14px;
+        spacing: 10px;
+        Text {
+            text: root.icon;
+            color: root.active ? Theme.accent : Theme.dim;
+            font-size: 16px;
+            vertical-alignment: center;
+        }
+        Text {
+            text: root.label;
+            color: root.active ? Theme.text : Theme.dim;
+            font-size: 14px;
+            font-weight: root.active ? 600 : 400;
+            vertical-alignment: center;
+        }
+    }
+}
+
+component Badge inherits Rectangle {
+    in property <string> label;
+    in property <color> tint: Theme.accent;
+    height: 22px;
+    width: t.preferred-width + 16px;
+    border-radius: 11px;
+    background: tint.with-alpha(0.15);
+    t := Text {
+        text: root.label;
+        color: root.tint;
+        font-size: 11px;
+        vertical-alignment: center;
+        horizontal-alignment: center;
+    }
+}
+
+export component AppWindow inherits Window {
+    title: "Olympus — local LLM studio";
+    preferred-width: 1120px;
+    preferred-height: 720px;
+    min-width: 880px;
+    min-height: 560px;
+    background: Theme.bg;
+    default-font-size: 14px;
+
+    in-out property <int> page: 0;
+    in-out property <[ModelRow]> models: [];
+    in-out property <[ChatMsgUi]> chat-messages: [];
+    in-out property <bool> server-running: false;
+    in-out property <string> server-url: "";
+    in-out property <string> status-text: "Ready.";
+    in-out property <bool> generating: false;
+    in-out property <string> loaded-model: "";
+    in-out property <string> config-text: "";
+    in-out property <string> config-path: "";
+    in-out property <string> accent-hex: "#7c6cf4";
+    in-out property <string> curl-example: "";
+    in-out property <int> chat-rev: 0;
+
+    callback pull-model(int);
+    callback load-model(int);
+    callback unload-model();
+    callback delete-model(int);
+    callback toggle-server();
+    callback send-message(string);
+    callback stop-generation();
+    callback clear-chat();
+    callback save-config(string);
+    callback reload-config();
+    callback refresh();
+
+    changed chat-rev => {
+        chat-list.viewport-y = min(0px, chat-list.visible-height - chat-list.viewport-height);
+    }
+
+    HorizontalLayout {
+        // ── Sidebar ────────────────────────────────────────────────
+        Rectangle {
+            width: 208px;
+            background: Theme.panel;
+            VerticalLayout {
+                padding: 12px;
+                spacing: 6px;
+                HorizontalLayout {
+                    padding-bottom: 14px;
+                    spacing: 8px;
+                    Text { text: "⚡"; font-size: 22px; }
+                    Text {
+                        text: "Olympus";
+                        font-size: 19px;
+                        font-weight: 700;
+                        color: Theme.text;
+                        vertical-alignment: center;
+                    }
+                }
+                SideButton { label: "Models"; icon: "▣"; active: root.page == 0; clicked => { root.page = 0; root.refresh(); } }
+                SideButton { label: "Chat"; icon: "✎"; active: root.page == 1; clicked => { root.page = 1; } }
+                SideButton { label: "Server"; icon: "⇄"; active: root.page == 2; clicked => { root.page = 2; } }
+                SideButton { label: "Settings"; icon: "⚙"; active: root.page == 3; clicked => { root.page = 3; } }
+                Rectangle { }
+                Rectangle {
+                    height: 66px;
+                    border-radius: 8px;
+                    background: Theme.panel2;
+                    VerticalLayout {
+                        padding: 10px;
+                        spacing: 4px;
+                        Text {
+                            text: root.server-running ? "● API server on" : "○ API server off";
+                            color: root.server-running ? Theme.ok : Theme.dim;
+                            font-size: 12px;
+                        }
+                        Text {
+                            text: root.loaded-model == "" ? "no model loaded" : root.loaded-model;
+                            color: Theme.dim;
+                            font-size: 11px;
+                            overflow: elide;
+                        }
+                    }
+                }
+            }
+        }
+
+        // ── Main area ──────────────────────────────────────────────
+        VerticalLayout {
+            // Pages
+            Rectangle {
+                vertical-stretch: 1;
+
+                // ── Models page ────────────────────────────────
+                if root.page == 0: VerticalLayout {
+                    padding: 18px;
+                    spacing: 12px;
+                    HorizontalLayout {
+                        Text { text: "Model library"; font-size: 20px; font-weight: 700; color: Theme.text; vertical-alignment: center; }
+                        Rectangle { }
+                        Button { text: "Refresh"; clicked => { root.refresh(); } }
+                    }
+                    Text {
+                        text: "Pull open-source GGUF models from the Hugging Face Hub. Add your own under [[models.custom]] in the config file.";
+                        color: Theme.dim;
+                        font-size: 12px;
+                        wrap: word-wrap;
+                    }
+                    ListView {
+                        for m[i] in root.models: Rectangle {
+                            height: 92px;
+                            Rectangle {
+                                x: 0; y: 4px;
+                                width: parent.width - 8px;
+                                height: parent.height - 8px;
+                                border-radius: 10px;
+                                background: Theme.panel;
+                                border-width: 1px;
+                                border-color: m.loaded ? Theme.accent : Theme.border;
+                                VerticalLayout {
+                                    padding: 12px;
+                                    spacing: 6px;
+                                    HorizontalLayout {
+                                        spacing: 8px;
+                                        Text { text: m.id; color: Theme.text; font-size: 15px; font-weight: 600; vertical-alignment: center; }
+                                        if m.loaded: Badge { label: "LOADED"; tint: Theme.accent; }
+                                        if m.downloaded && !m.loaded: Badge { label: "ON DISK"; tint: Theme.ok; }
+                                        Rectangle { }
+                                        Text { text: m.size; color: Theme.dim; font-size: 12px; vertical-alignment: center; }
+                                        if !m.downloaded && !m.downloading: Button {
+                                            text: "Pull";
+                                            primary: true;
+                                            clicked => { root.pull-model(i); }
+                                        }
+                                        if m.downloaded && !m.loaded: Button {
+                                            text: "Load";
+                                            primary: true;
+                                            clicked => { root.load-model(i); }
+                                        }
+                                        if m.loaded: Button {
+                                            text: "Unload";
+                                            clicked => { root.unload-model(); }
+                                        }
+                                        if m.downloaded: Button {
+                                            text: "Delete";
+                                            clicked => { root.delete-model(i); }
+                                        }
+                                    }
+                                    Text { text: m.status == "" ? m.description : m.status; color: Theme.dim; font-size: 12px; overflow: elide; }
+                                    if m.downloading: Rectangle {
+                                        height: 6px;
+                                        border-radius: 3px;
+                                        background: Theme.panel2;
+                                        Rectangle {
+                                            x: 0;
+                                            width: parent.width * min(1.0, max(0.02, m.progress));
+                                            height: parent.height;
+                                            border-radius: 3px;
+                                            background: Theme.accent;
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+
+                // ── Chat page ──────────────────────────────────
+                if root.page == 1: VerticalLayout {
+                    padding: 18px;
+                    spacing: 12px;
+                    HorizontalLayout {
+                        Text { text: "Chat playground"; font-size: 20px; font-weight: 700; color: Theme.text; vertical-alignment: center; }
+                        Rectangle { }
+                        Button { text: "Clear"; clicked => { root.clear-chat(); } }
+                    }
+                    chat-list := ListView {
+                        for msg in root.chat-messages: Rectangle {
+                            height: bubble.height + 10px;
+                            bubble := Rectangle {
+                                x: msg.role == "user" ? parent.width - self.width - 8px : 0px;
+                                y: 5px;
+                                width: min(parent.width * 0.82, txt.preferred-width + 28px);
+                                height: txt.preferred-height + 24px;
+                                border-radius: 12px;
+                                background: msg.role == "user" ? Theme.accent.with-alpha(0.22) : Theme.panel;
+                                border-width: 1px;
+                                border-color: msg.role == "user" ? Theme.accent.with-alpha(0.35) : Theme.border;
+                                txt := Text {
+                                    x: 14px; y: 12px;
+                                    width: parent.width - 28px;
+                                    text: msg.text;
+                                    color: Theme.text;
+                                    wrap: word-wrap;
+                                    font-size: 13px;
+                                }
+                            }
+                        }
+                    }
+                    HorizontalLayout {
+                        spacing: 8px;
+                        input := LineEdit {
+                            placeholder-text: root.loaded-model == "" ? "Load a model first (Models page)…" : "Ask \{root.loaded-model} anything…";
+                            enabled: !root.generating && root.loaded-model != "";
+                            accepted(text) => {
+                                if (text != "") { root.send-message(text); self.text = ""; }
+                            }
+                        }
+                        if !root.generating: Button {
+                            text: "Send";
+                            primary: true;
+                            enabled: root.loaded-model != "";
+                            clicked => {
+                                if (input.text != "") { root.send-message(input.text); input.text = ""; }
+                            }
+                        }
+                        if root.generating: Button {
+                            text: "Stop";
+                            clicked => { root.stop-generation(); }
+                        }
+                    }
+                }
+
+                // ── Server page ────────────────────────────────
+                if root.page == 2: VerticalLayout {
+                    padding: 18px;
+                    spacing: 12px;
+                    Text { text: "API server"; font-size: 20px; font-weight: 700; color: Theme.text; }
+                    Rectangle {
+                        border-radius: 10px;
+                        background: Theme.panel;
+                        border-width: 1px;
+                        border-color: Theme.border;
+                        height: 120px;
+                        HorizontalLayout {
+                            padding: 16px;
+                            spacing: 16px;
+                            VerticalLayout {
+                                spacing: 6px;
+                                Text {
+                                    text: root.server-running ? "Running" : "Stopped";
+                                    color: root.server-running ? Theme.ok : Theme.dim;
+                                    font-size: 17px;
+                                    font-weight: 600;
+                                }
+                                Text {
+                                    text: root.server-running ? root.server-url : "Host/port come from [server] in the config file.";
+                                    color: Theme.dim;
+                                    font-size: 13px;
+                                }
+                                Text {
+                                    text: "OpenAI-compatible: /v1/chat/completions · /v1/completions · /v1/models";
+                                    color: Theme.dim;
+                                    font-size: 12px;
+                                }
+                            }
+                            Rectangle { }
+                            VerticalLayout {
+                                alignment: center;
+                                Button {
+                                    text: root.server-running ? "Stop server" : "Start server";
+                                    primary: !root.server-running;
+                                    clicked => { root.toggle-server(); }
+                                }
+                            }
+                        }
+                    }
+                    Rectangle {
+                        border-radius: 10px;
+                        background: Theme.panel;
+                        border-width: 1px;
+                        border-color: Theme.border;
+                        VerticalLayout {
+                            padding: 16px;
+                            spacing: 8px;
+                            Text { text: "Quick test"; color: Theme.text; font-size: 15px; font-weight: 600; }
+                            Text {
+                                text: root.curl-example;
+                                color: Theme.dim;
+                                font-size: 12px;
+                                font-family: "monospace";
+                                wrap: word-wrap;
+                            }
+                        }
+                    }
+                    Rectangle { }
+                }
+
+                // ── Settings page ──────────────────────────────
+                if root.page == 3: VerticalLayout {
+                    padding: 18px;
+                    spacing: 12px;
+                    HorizontalLayout {
+                        spacing: 8px;
+                        Text { text: "Configuration"; font-size: 20px; font-weight: 700; color: Theme.text; vertical-alignment: center; }
+                        Rectangle { }
+                        Button { text: "Reload from disk"; clicked => { root.reload-config(); } }
+                        Button { text: "Save & apply"; primary: true; clicked => { root.save-config(config-edit.text); } }
+                    }
+                    Text {
+                        text: "Everything lives in \{root.config-path} — edit here or with any text editor.";
+                        color: Theme.dim;
+                        font-size: 12px;
+                        wrap: word-wrap;
+                    }
+                    config-edit := TextEdit {
+                        text: root.config-text;
+                        font-size: 13px;
+                    }
+                }
+            }
+
+            // ── Status bar ────────────────────────────────────
+            Rectangle {
+                height: 30px;
+                background: Theme.panel;
+                HorizontalLayout {
+                    padding-left: 14px;
+                    padding-right: 14px;
+                    Text {
+                        text: root.status-text;
+                        color: Theme.dim;
+                        font-size: 12px;
+                        vertical-alignment: center;
+                        overflow: elide;
+                    }
+                    Rectangle { }
+                    if root.generating: Text {
+                        text: "generating…";
+                        color: Theme.accent;
+                        font-size: 12px;
+                        vertical-alignment: center;
+                    }
+                }
+            }
+        }
+    }
+}

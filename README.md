@@ -1,0 +1,157 @@
+# ⚡ Olympus
+
+A **featherweight, LM Studio-style local LLM studio** written in Rust with a
+[Slint](https://slint.dev) GUI. Pull open-source GGUF models from the Hugging
+Face Hub, chat with them locally, and serve them over an **OpenAI-compatible
+HTTP API** — all from one small native binary.
+
+- **Tiny footprint** — native Rust + Slint (no Electron, no Chromium, no
+  Python). The UI idles at a few tens of MB; total memory is essentially
+  just the quantized model you load.
+- **Fast** — inference runs on [candle](https://github.com/huggingface/candle)
+  with quantized (Q4_K_M etc.) GGUF weights, streaming tokens as they decode.
+- **Everything is a config file** — every setting lives in one TOML file
+  (`config.toml`). The GUI's Settings page is just an editor for it.
+- **Server-grade headless mode** — `olympus serve` runs the API without any
+  GUI, reloads config on `SIGHUP`, and fits nicely in a container.
+
+## Features
+
+| Area | What you get |
+|---|---|
+| Model library | Curated registry of small open models (Qwen 2.5, Llama 3.2, SmolLM2, TinyLlama, Mistral 7B) + any custom GGUF via config |
+| Pulling | Streaming downloads with progress, resume (HTTP Range), HF mirrors and gated-repo tokens |
+| Inference | CPU-friendly quantized inference (llama & qwen2 GGUF architectures), chat templates (ChatML, Llama 2/3, Mistral, Gemma, Zephyr), repeat penalty, stop strings, seeding |
+| API | `POST /v1/chat/completions` (SSE streaming + non-streaming), `POST /v1/completions`, `GET /v1/models`, `GET /health` — drop-in for OpenAI clients |
+| Management API | `GET /api/status`, `GET /api/models`, `POST /api/models/{id}/pull`, `…/load`, `…/unload`, `DELETE /api/models/{id}` |
+| GUI | Model manager with progress bars, streaming chat playground, server control panel, live TOML settings editor |
+| Security | Optional Bearer-token auth, configurable CORS |
+
+## Quick start
+
+```bash
+# build (release strongly recommended for inference speed)
+cargo build --release
+
+# launch the GUI
+./target/release/olympus
+
+# …or go fully headless
+./target/release/olympus pull qwen2.5-0.5b-instruct
+./target/release/olympus serve --model qwen2.5-0.5b-instruct --port 1998
+```
+
+Talk to it with any OpenAI client:
+
+```bash
+curl http://127.0.0.1:1998/v1/chat/completions \
+  -H 'Content-Type: application/json' \
+  -d '{
+    "model": "qwen2.5-0.5b-instruct",
+    "messages": [{"role": "user", "content": "Write a haiku about Rust."}],
+    "stream": true
+  }'
+```
+
+```python
+from openai import OpenAI
+client = OpenAI(base_url="http://127.0.0.1:1998/v1", api_key="unused")
+r = client.chat.completions.create(
+    model="qwen2.5-0.5b-instruct",
+    messages=[{"role": "user", "content": "Hello!"}],
+)
+print(r.choices[0].message.content)
+```
+
+## Configuration
+
+Olympus reads **one TOML file** and nothing else. Resolution order:
+
+1. `--config <path>`
+2. `./config.toml`
+3. `~/.olympus/config.toml` (auto-created with defaults on first run)
+
+See [`config.example.toml`](config.example.toml) for the full annotated
+reference. Highlights:
+
+| Section | Settings |
+|---|---|
+| `[server]` | `host`, `port`, `autostart`, `api_key`, `cors_allowed_origins`, `auto_load_on_request`, `max_queue` |
+| `[models]` | `dir`, `default_model`, `[[models.custom]]` entries for any GGUF on the Hub |
+| `[inference]` | `context_length`, `temperature`, `top_p`, `max_tokens`, `repeat_penalty`, `repeat_last_n`, `seed`, `threads`, `system_prompt`, `stop` |
+| `[download]` | `hf_endpoint` (mirrors), `hf_token` (gated repos), `resume`, `timeout_secs` |
+| `[ui]` | `width`, `height`, `accent` color |
+| `[log]` | tracing filter, e.g. `olympus=debug` |
+
+Apply changes at runtime:
+
+- **GUI**: Settings page → *Save & apply* (or *Reload from disk*).
+- **Headless**: `kill -HUP <pid>`.
+
+### Adding your own model
+
+Any GGUF with a `llama` or `qwen2` architecture works:
+
+```toml
+[[models.custom]]
+id = "my-hermes"
+repo = "NousResearch/Hermes-2-Pro-Llama-3-8B-GGUF"
+file = "Hermes-2-Pro-Llama-3-8B-Q4_K_M.gguf"
+tokenizer_repo = "NousResearch/Hermes-2-Pro-Llama-3-8B"
+template = "chatml"
+```
+
+`tokenizer_repo` is the repo containing the model's `tokenizer.json`
+(usually the original, non-GGUF repo). For gated repos set
+`download.hf_token`.
+
+## CLI
+
+```
+olympus              # GUI
+olympus serve        # headless API server (--port/--host/--model overrides)
+olympus pull <id>    # download a model
+olympus list         # show registry + download state
+olympus --config x.toml …   # use a specific config file
+```
+
+## API summary
+
+| Method & path | Description |
+|---|---|
+| `GET /health` | liveness + loaded model (never requires auth) |
+| `GET /v1/models` | downloaded models, OpenAI list format |
+| `POST /v1/chat/completions` | chat, `"stream": true` for SSE chunks |
+| `POST /v1/completions` | raw text completion |
+| `GET /api/status` | engine/queue/download status |
+| `GET /api/models` | full registry with download/load state |
+| `POST /api/models/{id}/pull` | start a background download |
+| `POST /api/models/{id}/load` / `…/unload` | manage the in-memory model |
+| `DELETE /api/models/{id}` | remove a model from disk |
+
+With `server.api_key` set, all endpoints except `/health` require
+`Authorization: Bearer <key>`.
+
+## Architecture
+
+```
+┌───────────┐   ┌──────────────┐   ┌────────────────────────┐
+│ Slint GUI │   │ axum HTTP    │   │ engine thread          │
+│ (main     │──▶│ server       │──▶│ candle GGUF runner     │
+│  thread)  │   │ /v1 + /api   │   │ (one model in memory,  │
+└───────────┘   └──────────────┘   │  streaming generation) │
+      │                ▲           └────────────────────────┘
+      ▼                │
+┌─────────────────────────────┐
+│ tokio runtime: downloads,   │
+│ config reload, server tasks │
+└─────────────────────────────┘
+```
+
+Both the GUI and the HTTP server submit jobs to a single engine thread that
+owns the loaded model, so only one copy of the weights is ever resident.
+Dropped HTTP connections cancel generation automatically.
+
+## License
+
+MIT
