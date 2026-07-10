@@ -29,7 +29,6 @@ impl Arch {
 }
 
 pub struct LoadedModel {
-    pub id: String,
     pub template: Template,
     pub n_ctx: usize,
     arch: Arch,
@@ -126,7 +125,6 @@ impl LoadedModel {
         .collect();
 
         Ok(Self {
-            id: id.to_string(),
             template,
             n_ctx,
             arch,

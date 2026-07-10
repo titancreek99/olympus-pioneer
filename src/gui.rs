@@ -9,7 +9,7 @@ use crate::state::SharedState;
 use crate::{actions, server};
 use crate::{AppWindow, ChatMsgUi, ModelRow, Theme};
 use anyhow::Result;
-use slint::{ComponentHandle, Model, ModelRc, VecModel, Weak};
+use slint::{ComponentHandle, Model, ModelRc, VecModel};
 use std::cell::RefCell;
 use std::rc::Rc;
 use std::sync::atomic::{AtomicBool, Ordering};

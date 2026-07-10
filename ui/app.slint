@@ -108,10 +108,6 @@ export component AppWindow inherits Window {
     callback reload-config();
     callback refresh();
 
-    changed chat-rev => {
-        chat-list.viewport-y = min(0px, chat-list.visible-height - chat-list.viewport-height);
-    }
-
     HorizontalLayout {
         // ── Sidebar ────────────────────────────────────────────────
         Rectangle {
@@ -242,6 +238,12 @@ export component AppWindow inherits Window {
 
                 // ── Chat page ──────────────────────────────────
                 if root.page == 1: VerticalLayout {
+                    // Mirror of root.chat-rev so we can auto-scroll to the
+                    // bottom whenever the transcript changes.
+                    property <int> rev: root.chat-rev;
+                    changed rev => {
+                        chat-list.viewport-y = min(0px, chat-list.visible-height - chat-list.viewport-height);
+                    }
                     padding: 18px;
                     spacing: 12px;
                     HorizontalLayout {

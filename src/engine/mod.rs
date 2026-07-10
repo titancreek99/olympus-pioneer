@@ -13,7 +13,7 @@ use crate::registry::ModelEntry;
 use anyhow::Result;
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicUsize, Ordering};
-use std::sync::{Arc, Mutex, RwLock};
+use std::sync::{Arc, RwLock};
 use tokio::sync::{mpsc, oneshot};
 
 #[derive(Debug, Clone)]
