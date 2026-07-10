@@ -29,6 +29,24 @@ HTTP API** — all from one small native binary.
 
 ## Prerequisites
 
+**One-command setup (Linux & macOS):**
+
+```bash
+./scripts/install-prereqs.sh              # current stable Rust + system packages
+./scripts/install-prereqs.sh --previous   # pin Rust to the previous stable (latest − 1)
+./scripts/install-prereqs.sh --dry-run    # show what would be installed
+```
+
+The script installs everything below using **stable versions only**: system
+packages come from your distro's stable repositories, and Rust comes from
+rustup's *stable* channel (never beta/nightly). `--previous` pins the newest
+patch release of the previous stable minor instead. It detects
+apt/dnf/pacman/zypper/apk on Linux and the Xcode Command Line Tools on
+macOS, is idempotent, and verifies the result (compiler present, fontconfig
+headers findable, Rust ≥ 1.85 and on a stable release).
+
+Prefer manual setup? Here is what it installs:
+
 **Build-time (all platforms)**
 
 - **Rust** stable toolchain via [rustup](https://rustup.rs) — 1.85+ recommended (developed and tested with 1.94).
