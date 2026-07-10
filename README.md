@@ -27,6 +27,38 @@ HTTP API** — all from one small native binary.
 | GUI | Model manager with progress bars, streaming chat playground, server control panel, live TOML settings editor |
 | Security | Optional Bearer-token auth, configurable CORS |
 
+## Prerequisites
+
+**Build-time (all platforms)**
+
+- **Rust** stable toolchain via [rustup](https://rustup.rs) — 1.85+ recommended (developed and tested with 1.94).
+- **A C compiler** — gcc or clang on Linux/macOS, MSVC Build Tools on Windows. (Used by the `tokenizers` regex engine and the TLS stack; there is **no** cmake, Python, or CUDA requirement.)
+
+**Build-time (Linux only)**
+
+Slint's text rendering links against fontconfig/freetype, so the dev headers and `pkg-config` must be present:
+
+```bash
+# Debian / Ubuntu
+sudo apt install build-essential pkg-config libfontconfig1-dev
+
+# Fedora
+sudo dnf install gcc pkg-config fontconfig-devel
+
+# Arch
+sudo pacman -S base-devel pkgconf fontconfig
+```
+
+macOS needs only the Xcode Command Line Tools (`xcode-select --install`); Windows needs the MSVC Build Tools.
+
+**Run-time**
+
+- **GUI mode (Linux)**: a desktop session (X11 or Wayland), OpenGL/EGL drivers, `libxkbcommon`, and system fonts. These are loaded dynamically at startup — nothing extra is needed on a normal desktop install. macOS and Windows need nothing extra.
+- **Headless mode** (`olympus serve`): none of the above — it runs fine in a bare container.
+- **Network**: outbound HTTPS to `huggingface.co` (or the mirror set in `download.hf_endpoint`) to pull models. Gated repos additionally need `download.hf_token`. Once models are on disk, Olympus runs fully offline.
+- **Hardware**: CPU only, no GPU required. RAM roughly equals the GGUF file you load plus a small overhead — from ~0.6 GB (Qwen 2.5 0.5B Q4) up to ~5 GB (Mistral 7B Q4). The app itself idles under ~20 MB.
+- **Disk**: enough space under `models.dir` for the models you pull (see sizes in `olympus list`).
+
 ## Quick start
 
 ```bash
