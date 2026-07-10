@@ -29,7 +29,7 @@ HTTP API** — all from one small native binary.
 
 ## Prerequisites
 
-**One-command setup (Linux & macOS):**
+**One-command setup — Linux & macOS:**
 
 ```bash
 ./scripts/install-prereqs.sh              # current stable Rust + system packages
@@ -37,13 +37,23 @@ HTTP API** — all from one small native binary.
 ./scripts/install-prereqs.sh --dry-run    # show what would be installed
 ```
 
-The script installs everything below using **stable versions only**: system
-packages come from your distro's stable repositories, and Rust comes from
-rustup's *stable* channel (never beta/nightly). `--previous` pins the newest
-patch release of the previous stable minor instead. It detects
-apt/dnf/pacman/zypper/apk on Linux and the Xcode Command Line Tools on
-macOS, is idempotent, and verifies the result (compiler present, fontconfig
-headers findable, Rust ≥ 1.85 and on a stable release).
+**One-command setup — Windows** (PowerShell; installs the VS 2022 Build
+Tools C++ workload via winget/Chocolatey and Rust via rustup):
+
+```powershell
+powershell -ExecutionPolicy Bypass -File scripts\install-prereqs.ps1            # current stable
+powershell -ExecutionPolicy Bypass -File scripts\install-prereqs.ps1 -Previous  # latest − 1
+powershell -ExecutionPolicy Bypass -File scripts\install-prereqs.ps1 -DryRun    # preview only
+```
+
+Both scripts install everything below using **stable versions only**: system
+packages come from your distro's stable repositories (or Microsoft's stable
+Build Tools channel on Windows), and Rust comes from rustup's *stable*
+channel (never beta/nightly). The `--previous` / `-Previous` flag pins the
+newest patch release of the previous stable minor instead. The Linux script
+detects apt/dnf/pacman/zypper/apk; macOS uses the Xcode Command Line Tools.
+Both are idempotent and verify the result (compiler present, fontconfig
+headers findable on Linux, Rust ≥ 1.85 and on a stable release).
 
 Prefer manual setup? Here is what it installs:
 
