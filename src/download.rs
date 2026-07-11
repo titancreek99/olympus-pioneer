@@ -2,7 +2,7 @@
 //! Hub (or a configured mirror) with resume support and progress reporting.
 
 use crate::config::DownloadConfig;
-use crate::registry::ModelEntry;
+use crate::registry::{EmbeddingModelEntry, ModelEntry};
 use anyhow::{bail, Context, Result};
 use futures_util::StreamExt;
 use std::path::{Path, PathBuf};
@@ -166,6 +166,66 @@ async fn download_file(
 /// Delete a model's on-disk files (weights, tokenizer, partials).
 pub fn delete_model(entry: &ModelEntry, models_dir: &Path) -> Result<()> {
     let dir = models_dir.join(&entry.id);
+    if dir.exists() {
+        std::fs::remove_dir_all(&dir)?;
+    }
+    Ok(())
+}
+
+/// Pull an embedding model: config.json, tokenizer.json, then
+/// model.safetensors. `on_progress` reports cumulative byte counts for the
+/// safetensors file (the other two are small and fetched without progress).
+pub async fn pull_embedding_model(
+    cfg: &DownloadConfig,
+    entry: &EmbeddingModelEntry,
+    models_dir: &Path,
+    on_progress: impl Fn(Progress) + Send + Sync + 'static,
+) -> Result<()> {
+    let config_path = entry.config_path(models_dir);
+    let dir = config_path
+        .parent()
+        .context("embedding model path has no parent directory")?
+        .to_path_buf();
+    tokio::fs::create_dir_all(&dir).await?;
+    let client = client(cfg)?;
+
+    for (file, dest) in [
+        ("config.json", config_path),
+        ("tokenizer.json", entry.tokenizer_path(models_dir)),
+    ] {
+        if !dest.exists() {
+            let url = hub_url(cfg, &entry.repo, file);
+            tracing::info!("fetching {file} from {url}");
+            download_file(&client, &url, &dest, cfg.resume, |_, _| {})
+                .await
+                .with_context(|| format!("downloading {file} from {}", entry.repo))?;
+        }
+    }
+
+    let weights_path = entry.weights_path(models_dir);
+    if !weights_path.exists() {
+        let url = hub_url(cfg, &entry.repo, "model.safetensors");
+        tracing::info!("pulling embedding weights from {url}");
+        let id = entry.id.clone();
+        download_file(&client, &url, &weights_path, cfg.resume, move |dl, total| {
+            on_progress(Progress {
+                model_id: id.clone(),
+                downloaded: dl,
+                total,
+                done: false,
+                error: None,
+            });
+        })
+        .await
+        .with_context(|| format!("downloading model.safetensors from {}", entry.repo))?;
+    }
+
+    Ok(())
+}
+
+/// Delete an embedding model's on-disk files.
+pub fn delete_embedding_model(entry: &EmbeddingModelEntry, models_dir: &Path) -> Result<()> {
+    let dir = models_dir.join("embeddings").join(&entry.id);
     if dir.exists() {
         std::fs::remove_dir_all(&dir)?;
     }

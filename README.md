@@ -24,7 +24,8 @@ HTTP API** — all from one small native binary.
 | Inference | CPU-friendly quantized inference (llama & qwen2 GGUF architectures), chat templates (ChatML, Llama 2/3, Mistral, Gemma, Zephyr), repeat penalty, stop strings, seeding |
 | API | `POST /v1/chat/completions` (SSE streaming + non-streaming), `POST /v1/completions`, `GET /v1/models`, `GET /health` — drop-in for OpenAI clients |
 | Management API | `GET /api/status`, `GET /api/models`, `POST /api/models/{id}/pull`, `…/load`, `…/unload`, `DELETE /api/models/{id}` |
-| GUI | Model manager with progress bars, streaming chat playground, server control panel, live TOML settings editor |
+| Context memory | Long-term semantic memory per chat model, backed by an embedded LanceDB database — see [Context memory](#context-memory) |
+| GUI | Model manager with progress bars, streaming chat playground, server control panel, Memory page, live TOML settings editor |
 | Security | Optional Bearer-token auth, configurable CORS |
 
 ## Prerequisites
@@ -61,23 +62,24 @@ Prefer manual setup? Here is what it installs:
 
 - **Rust** stable toolchain via [rustup](https://rustup.rs) — 1.85+ recommended (developed and tested with 1.94).
 - **A C compiler** — gcc or clang on Linux/macOS, MSVC Build Tools on Windows. (Used by the `tokenizers` regex engine and the TLS stack; there is **no** cmake, Python, or CUDA requirement.)
+- **`protoc`** (the Protocol Buffers compiler) — required by `lancedb`'s build script (context memory's embedded vector store). On Fedora/RHEL the well-known `.proto` includes ship in a *separate* `protobuf-devel` package from the `protoc` binary itself (`protobuf-compiler`) — both are needed.
 
 **Build-time (Linux only)**
 
-Slint's text rendering links against fontconfig/freetype, so the dev headers and `pkg-config` must be present:
+Slint's text rendering links against fontconfig/freetype, so the dev headers and `pkg-config` must be present, alongside `protoc`:
 
 ```bash
 # Debian / Ubuntu
-sudo apt install build-essential pkg-config libfontconfig1-dev
+sudo apt install build-essential pkg-config libfontconfig1-dev protobuf-compiler
 
 # Fedora
-sudo dnf install gcc pkg-config fontconfig-devel
+sudo dnf install gcc pkg-config fontconfig-devel protobuf-compiler protobuf-devel
 
 # Arch
-sudo pacman -S base-devel pkgconf fontconfig
+sudo pacman -S base-devel pkgconf fontconfig protobuf
 ```
 
-macOS needs only the Xcode Command Line Tools (`xcode-select --install`); Windows needs the MSVC Build Tools.
+macOS needs the Xcode Command Line Tools (`xcode-select --install`) plus `brew install protobuf`; Windows needs the MSVC Build Tools plus `protoc` (see the installer script, or `winget install Google.Protobuf`).
 
 **Run-time**
 
@@ -140,6 +142,7 @@ reference. Highlights:
 | `[models]` | `dir`, `default_model`, `[[models.custom]]` entries for any GGUF on the Hub |
 | `[inference]` | `context_length`, `temperature`, `top_p`, `max_tokens`, `repeat_penalty`, `repeat_last_n`, `seed`, `threads`, `system_prompt`, `stop` |
 | `[download]` | `hf_endpoint` (mirrors), `hf_token` (gated repos), `resume`, `timeout_secs` |
+| `[memory]` | `enabled`, `dir`, `embedding_model`, `top_k`, `min_score`, `[[memory.custom_embedding_models]]` |
 | `[ui]` | `width`, `height`, `accent` color |
 | `[log]` | tracing filter, e.g. `olympus=debug` |
 
@@ -164,6 +167,38 @@ template = "chatml"
 `tokenizer_repo` is the repo containing the model's `tokenizer.json`
 (usually the original, non-GGUF repo). For gated repos set
 `download.hf_token`.
+
+## Context memory
+
+Olympus can give each chat model **long-term semantic memory**: every chat
+turn is embedded with a small local sentence-embedding model and stored in
+an embedded [LanceDB](https://lancedb.com) database (a Rust-native vector
+store — no separate server process, just a directory on disk). On future
+requests, the most relevant past turns for that specific model are retrieved
+by similarity and merged into the system prompt automatically. Memory is
+per-model (each chat model id gets its own LanceDB table) and accumulates
+across all sessions until you clear it.
+
+Enable it in `config.toml` (or the GUI's **Memory** page):
+
+```toml
+[memory]
+enabled = true
+dir = "~/.olympus/lancedb"
+embedding_model = "bge-small-en-v1.5"  # ~130 MB, downloaded like any other model
+top_k = 5
+min_score = 0.0
+```
+
+Then, from the Memory page, click **Setup context memory** — this pulls the
+embedding model (if not already on disk) and opens the database. From then
+on, `/v1/chat/completions` and the GUI chat page both retrieve and store
+memory transparently; `/v1/completions` (raw prompts) is unaffected. The
+Memory page also shows a per-model turn count and a **Clear** button.
+
+Switching `embedding_model` after memory has been recorded changes the
+vector dimension, so existing tables become incompatible — clear a model's
+memory before switching embedders for it.
 
 ## CLI
 
@@ -211,6 +246,10 @@ With `server.api_key` set, all endpoints except `/health` require
 Both the GUI and the HTTP server submit jobs to a single engine thread that
 owns the loaded model, so only one copy of the weights is ever resident.
 Dropped HTTP connections cancel generation automatically.
+
+When context memory is enabled, a second worker thread owns a small BERT
+embedding model, and chat turns are additionally read from / written to an
+embedded LanceDB database (`src/memory/`) — see [Context memory](#context-memory).
 
 ## License
 

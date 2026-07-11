@@ -332,16 +332,15 @@ async fn chat_completions(
         req.seed,
     );
 
-    let (tx, rx) = mpsc::unbounded_channel();
-    state
-        .engine
-        .generate(GenJob {
-            input: PromptInput::Messages(messages),
-            params,
-            default_system: cfg.inference.system_prompt.clone(),
-            events: tx,
-        })
-        .map_err(|e| err(StatusCode::INTERNAL_SERVER_ERROR, e))?;
+    let rx = crate::actions::generate_with_memory(
+        &state,
+        &model,
+        PromptInput::Messages(messages),
+        params,
+        cfg.inference.system_prompt.clone(),
+    )
+    .await
+    .map_err(|e| err(StatusCode::INTERNAL_SERVER_ERROR, e))?;
 
     if req.stream {
         Ok(sse_response(rx, model, true))

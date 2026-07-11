@@ -15,6 +15,12 @@ export struct ModelRow {
 export struct ChatMsgUi {
     role: string,
     text: string,
+    image: image,
+}
+
+export struct MemoryRow {
+    id: string,
+    rows: int,
 }
 
 export global Theme {
@@ -95,6 +101,12 @@ export component AppWindow inherits Window {
     in-out property <string> accent-hex: "#7c6cf4";
     in-out property <string> curl-example: "";
     in-out property <int> chat-rev: 0;
+    in-out property <bool> memory-enabled: false;
+    in-out property <bool> memory-ready: false;
+    in-out property <bool> memory-busy: false;
+    in-out property <string> memory-embedding-model: "";
+    in-out property <string> memory-info: "";
+    in-out property <[MemoryRow]> memory-rows: [];
 
     callback pull-model(int);
     callback load-model(int);
@@ -107,6 +119,10 @@ export component AppWindow inherits Window {
     callback save-config(string);
     callback reload-config();
     callback refresh();
+    callback toggle-memory-enabled();
+    callback setup-memory();
+    callback clear-memory(int);
+    callback refresh-memory();
 
     HorizontalLayout {
         // ── Sidebar ────────────────────────────────────────────────
@@ -131,6 +147,7 @@ export component AppWindow inherits Window {
                 SideButton { label: "Models"; icon: "▣"; active: root.page == 0; clicked => { root.page = 0; root.refresh(); } }
                 SideButton { label: "Chat"; icon: "✎"; active: root.page == 1; clicked => { root.page = 1; } }
                 SideButton { label: "Server"; icon: "⇄"; active: root.page == 2; clicked => { root.page = 2; } }
+                SideButton { label: "Memory"; icon: "◈"; active: root.page == 4; clicked => { root.page = 4; root.refresh-memory(); } }
                 SideButton { label: "Settings"; icon: "⚙"; active: root.page == 3; clicked => { root.page = 3; } }
                 Rectangle { }
                 Rectangle {
@@ -257,19 +274,28 @@ export component AppWindow inherits Window {
                             bubble := Rectangle {
                                 x: msg.role == "user" ? parent.width - self.width - 8px : 0px;
                                 y: 5px;
-                                width: min(parent.width * 0.82, txt.preferred-width + 28px);
-                                height: txt.preferred-height + 24px;
+                                width: min(parent.width * 0.82, max(txt.preferred-width, msg.image.width > 0 ? 260px : 0px) + 28px);
+                                height: content.preferred-height + 24px;
                                 border-radius: 12px;
                                 background: msg.role == "user" ? Theme.accent.with-alpha(0.22) : Theme.panel;
                                 border-width: 1px;
                                 border-color: msg.role == "user" ? Theme.accent.with-alpha(0.35) : Theme.border;
-                                txt := Text {
+                                content := VerticalLayout {
                                     x: 14px; y: 12px;
                                     width: parent.width - 28px;
-                                    text: msg.text;
-                                    color: Theme.text;
-                                    wrap: word-wrap;
-                                    font-size: 13px;
+                                    spacing: 8px;
+                                    txt := Text {
+                                        text: msg.text;
+                                        color: Theme.text;
+                                        wrap: word-wrap;
+                                        font-size: 13px;
+                                    }
+                                    if msg.image.width > 0: Image {
+                                        source: msg.image;
+                                        width: 260px;
+                                        height: 260px * msg.image.height / msg.image.width;
+                                        image-fit: contain;
+                                    }
                                 }
                             }
                         }
@@ -361,6 +387,83 @@ export component AppWindow inherits Window {
                         }
                     }
                     Rectangle { }
+                }
+
+                // ── Memory page ──────────────────────────────────
+                if root.page == 4: VerticalLayout {
+                    padding: 18px;
+                    spacing: 12px;
+                    HorizontalLayout {
+                        Text { text: "Context memory"; font-size: 20px; font-weight: 700; color: Theme.text; vertical-alignment: center; }
+                        Rectangle { }
+                        Button { text: "Refresh"; clicked => { root.refresh-memory(); } }
+                    }
+                    Text {
+                        text: "Long-term semantic memory backed by an embedded LanceDB database. Each chat model gets its own table of past turns, retrieved by similarity and injected into future prompts. Change the embedding model under [memory] on the Settings page.";
+                        color: Theme.dim;
+                        font-size: 12px;
+                        wrap: word-wrap;
+                    }
+                    Rectangle {
+                        border-radius: 10px;
+                        background: Theme.panel;
+                        border-width: 1px;
+                        border-color: Theme.border;
+                        height: 130px;
+                        HorizontalLayout {
+                            padding: 16px;
+                            spacing: 16px;
+                            VerticalLayout {
+                                spacing: 6px;
+                                Text {
+                                    text: !root.memory-enabled ? "Disabled" : (root.memory-ready ? "Enabled · ready" : "Enabled · not set up yet");
+                                    color: root.memory-enabled && root.memory-ready ? Theme.ok : Theme.dim;
+                                    font-size: 17px;
+                                    font-weight: 600;
+                                }
+                                Text { text: root.memory-info; color: Theme.dim; font-size: 13px; wrap: word-wrap; }
+                                Text { text: "Turns accumulate across all sessions until cleared per model below."; color: Theme.dim; font-size: 12px; wrap: word-wrap; }
+                            }
+                            Rectangle { }
+                            VerticalLayout {
+                                alignment: center;
+                                spacing: 8px;
+                                Button {
+                                    text: root.memory-enabled ? "Disable" : "Enable";
+                                    clicked => { root.toggle-memory-enabled(); }
+                                }
+                                Button {
+                                    text: root.memory-busy ? "Setting up…" : "Setup context memory";
+                                    primary: true;
+                                    enabled: !root.memory-busy;
+                                    clicked => { root.setup-memory(); }
+                                }
+                            }
+                        }
+                    }
+                    Text { text: "Per-model memory"; color: Theme.text; font-size: 15px; font-weight: 600; }
+                    ListView {
+                        for m[i] in root.memory-rows: Rectangle {
+                            height: 50px;
+                            Rectangle {
+                                x: 0; y: 3px;
+                                width: parent.width - 8px;
+                                height: parent.height - 6px;
+                                border-radius: 8px;
+                                background: Theme.panel;
+                                border-width: 1px;
+                                border-color: Theme.border;
+                                HorizontalLayout {
+                                    padding: 12px;
+                                    spacing: 10px;
+                                    Text { text: m.id; color: Theme.text; font-size: 13px; vertical-alignment: center; }
+                                    Rectangle { }
+                                    Text { text: m.rows == 1 ? "1 turn stored" : "\{m.rows} turns stored"; color: Theme.dim; font-size: 12px; vertical-alignment: center; }
+                                    Button { text: "Clear"; enabled: m.rows > 0; clicked => { root.clear-memory(i); } }
+                                }
+                            }
+                        }
+                    }
                 }
 
                 // ── Settings page ──────────────────────────────

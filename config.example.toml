@@ -46,6 +46,27 @@ hf_endpoint = "https://huggingface.co"  # point at a mirror if needed
 resume = true                 # resume interrupted downloads (HTTP Range)
 timeout_secs = 30
 
+[memory]
+enabled = false                        # turn on LanceDB-backed long-term memory
+dir = "~/.olympus/lancedb"             # where the embedded database lives
+embedding_model = "bge-small-en-v1.5"  # small BERT-family sentence embedder
+top_k = 5                              # relevant past turns retrieved per request
+min_score = 0.0                        # similarity cutoff (0 = no cutoff)
+
+# Each chat model gets its own table of embedded past turns, retrieved by
+# similarity and merged into the system prompt on future requests. Memory
+# accumulates across all sessions until cleared (Memory page, or
+# `store.clear` per model id). Use the GUI's Memory page, or POST-equivalent
+# actions, to pull the embedding model and initialize the database.
+
+# Add a custom embedding model (any BERT-family safetensors model with
+# model.safetensors + config.json + tokenizer.json in the same HF repo):
+# [[memory.custom_embedding_models]]
+# id = "my-embedder"
+# repo = "BAAI/bge-base-en-v1.5"
+# dim = 768
+# description = "Larger BGE embedder"
+
 [ui]
 width = 1120
 height = 720

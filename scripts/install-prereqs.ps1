@@ -5,6 +5,7 @@
 .DESCRIPTION
     Installs everything needed to build and run Olympus on Windows:
       * Visual Studio Build Tools with the C++ workload (MSVC linker)
+      * protoc (lancedb's build-time dependency, for context memory)
       * Rust via rustup (MSVC host toolchain)
 
     Version policy: ONLY stable releases are used.
@@ -96,7 +97,35 @@ function Install-BuildTools {
     }
 }
 
-# ── 2. Rust toolchain via rustup ─────────────────────────────────────
+# ── 2. protoc (lancedb build-time dependency) ─────────────────────────
+function Install-Protoc {
+    if (Get-Command 'protoc' -ErrorAction SilentlyContinue) {
+        Log 'protoc already installed'
+        return
+    }
+
+    if (Get-Command 'winget' -ErrorAction SilentlyContinue) {
+        Log 'installing protoc via winget…'
+        Invoke-Step 'winget install Google.Protobuf' {
+            winget install --id Google.Protobuf --exact `
+                --accept-source-agreements --accept-package-agreements
+            if ($LASTEXITCODE -ne 0) {
+                Warn "winget exited with code $LASTEXITCODE — verify protoc installed correctly"
+            }
+        }
+    } elseif (Get-Command 'choco' -ErrorAction SilentlyContinue) {
+        Log 'installing protoc via Chocolatey…'
+        Invoke-Step 'choco install protoc' {
+            choco install -y protoc
+        }
+    } else {
+        Warn 'neither winget nor Chocolatey found.'
+        Warn 'Install protoc manually: https://github.com/protocolbuffers/protobuf/releases'
+        Warn '(context memory / lancedb will fail to build without it)'
+    }
+}
+
+# ── 3. Rust toolchain via rustup ─────────────────────────────────────
 function Install-Rust {
     $cargoBin = Join-Path $env:USERPROFILE '.cargo\bin'
     if ($env:Path -notlike "*$cargoBin*") { $env:Path = "$cargoBin;$env:Path" }
@@ -138,7 +167,7 @@ function Install-Rust {
     }
 }
 
-# ── 3. Verify ────────────────────────────────────────────────────────
+# ── 4. Verify ────────────────────────────────────────────────────────
 function Test-Prerequisites {
     if ($DryRun) { Log 'dry run complete'; return }
 
@@ -149,6 +178,13 @@ function Test-Prerequisites {
     } else {
         Warn 'MSVC C++ Build Tools not detected — cargo will fail to link.'
         Warn 'A reboot or new terminal may be needed after installation.'
+        $failures++
+    }
+
+    if (Get-Command 'protoc' -ErrorAction SilentlyContinue) {
+        Log "protoc: $(protoc --version)"
+    } else {
+        Warn 'protoc not found — lancedb (context memory) will fail to build'
         $failures++
     }
 
@@ -178,5 +214,6 @@ function Test-Prerequisites {
 }
 
 Install-BuildTools
+Install-Protoc
 Install-Rust
 Test-Prerequisites

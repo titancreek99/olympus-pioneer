@@ -16,6 +16,7 @@ pub struct Config {
     pub models: ModelsConfig,
     pub inference: InferenceConfig,
     pub download: DownloadConfig,
+    pub memory: MemoryConfig,
     pub ui: UiConfig,
     pub log: LogConfig,
 }
@@ -27,6 +28,7 @@ impl Default for Config {
             models: ModelsConfig::default(),
             inference: InferenceConfig::default(),
             download: DownloadConfig::default(),
+            memory: MemoryConfig::default(),
             ui: UiConfig::default(),
             log: LogConfig::default(),
         }
@@ -182,6 +184,56 @@ impl Default for DownloadConfig {
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(default, deny_unknown_fields)]
+pub struct MemoryConfig {
+    /// Enable LanceDB-backed long-term memory. When on, each chat model gets
+    /// its own table of embedded past turns, retrieved by similarity and
+    /// injected into future prompts.
+    pub enabled: bool,
+    /// Directory the embedded LanceDB database lives in. Supports `~` expansion.
+    pub dir: String,
+    /// Registry id of the embedding model used to vectorize turns.
+    pub embedding_model: String,
+    /// How many relevant past turns to retrieve per request.
+    pub top_k: usize,
+    /// Minimum similarity score (0.0-1.0-ish, metric-dependent) for a
+    /// retrieved memory to be included. 0 = no cutoff.
+    pub min_score: f32,
+    /// Extra user-defined embedding models, merged with the built-in registry.
+    #[serde(rename = "custom_embedding_models")]
+    pub custom_embedding_models: Vec<CustomEmbeddingModel>,
+}
+
+impl Default for MemoryConfig {
+    fn default() -> Self {
+        Self {
+            enabled: false,
+            dir: "~/.olympus/lancedb".into(),
+            embedding_model: "bge-small-en-v1.5".into(),
+            top_k: 5,
+            min_score: 0.0,
+            custom_embedding_models: Vec::new(),
+        }
+    }
+}
+
+/// A user-supplied embedding model entry (any BERT-family safetensors model
+/// on the Hugging Face Hub).
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct CustomEmbeddingModel {
+    /// Unique id used in the config and the UI, e.g. "my-embedder".
+    pub id: String,
+    /// Hugging Face repo containing model.safetensors + config.json + tokenizer.json.
+    pub repo: String,
+    /// Output embedding dimension (must match the model's hidden size).
+    pub dim: usize,
+    /// Optional human-readable description shown in the UI.
+    #[serde(default)]
+    pub description: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(default, deny_unknown_fields)]
 pub struct UiConfig {
     /// Window width/height in logical pixels.
     pub width: u32,
@@ -257,6 +309,13 @@ impl Config {
     /// Models directory with `~` expanded, created if missing.
     pub fn models_dir(&self) -> Result<PathBuf> {
         let dir = expand_tilde(&self.models.dir);
+        std::fs::create_dir_all(&dir)?;
+        Ok(dir)
+    }
+
+    /// LanceDB memory directory with `~` expanded, created if missing.
+    pub fn memory_dir(&self) -> Result<PathBuf> {
+        let dir = expand_tilde(&self.memory.dir);
         std::fs::create_dir_all(&dir)?;
         Ok(dir)
     }
