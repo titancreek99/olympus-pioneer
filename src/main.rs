@@ -8,6 +8,7 @@ mod config;
 mod download;
 mod engine;
 mod gui;
+mod memory;
 mod registry;
 mod server;
 mod state;
@@ -84,7 +85,8 @@ fn main() -> Result<()> {
         .enable_all()
         .build()?;
     let engine = engine::spawn(cfg.inference.threads);
-    let state = AppState::new(cfg, cfg_path, engine, rt.handle().clone());
+    let memory_engine = memory::embed_engine::spawn();
+    let state = AppState::new(cfg, cfg_path, engine, memory_engine, rt.handle().clone());
 
     match cli.command {
         Some(Command::Serve { .. }) => rt.block_on(run_headless(state)),
@@ -112,6 +114,12 @@ async fn startup_tasks(state: state::SharedState) {
             Err(e) => tracing::warn!("could not load default model '{id}': {e}"),
         }
     }
+    if cfg.memory.enabled {
+        match actions::setup_memory(&state).await {
+            Ok(()) => tracing::info!("context memory ready"),
+            Err(e) => tracing::warn!("could not set up context memory: {e}"),
+        }
+    }
     if cfg.server.autostart && !state.server_running() {
         if let Err(e) = server::start(state.clone()).await {
             tracing::error!("autostart failed: {e:#}");
@@ -126,6 +134,12 @@ async fn run_headless(state: state::SharedState) -> Result<()> {
         tracing::info!("loading default model '{id}'…");
         if let Err(e) = actions::load_model(&state, &id).await {
             tracing::warn!("could not load '{id}': {e} — continuing; models can be loaded per request");
+        }
+    }
+    if cfg.memory.enabled {
+        tracing::info!("setting up context memory…");
+        if let Err(e) = actions::setup_memory(&state).await {
+            tracing::warn!("could not set up context memory: {e} — continuing without it");
         }
     }
     server::start(state.clone()).await?;

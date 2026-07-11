@@ -28,8 +28,13 @@ reqwest = { version = "0.12", default-features = false, features = ["json", "str
 
 # Inference (pure Rust, CPU by default — no CUDA/cmake required)
 candle-core = "0.9"
+candle-nn = "0.9"
 candle-transformers = "0.9"
 tokenizers = { version = "0.21", default-features = false, features = ["onig"] }
+
+# Context memory (embedded vector store)
+lancedb = "0.31.0"
+uuid = { version = "1.23.4", features = ["v4"] }
 
 # GUI
 slint = "1.8"

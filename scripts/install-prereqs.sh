@@ -5,6 +5,8 @@
 # Installs everything needed to build and run Olympus:
 #   * C toolchain (gcc/clang, make)
 #   * pkg-config + fontconfig/freetype dev headers (Linux GUI text stack)
+#   * protoc + the well-known .proto includes (lancedb's build-time dep, for
+#     context memory)
 #   * Rust via rustup
 #
 # Version policy: ONLY stable releases are used.
@@ -70,6 +72,12 @@ install_system_packages() {
             run xcode-select --install || true
             warn "re-run this script once the Command Line Tools install finishes"
         fi
+        if command -v brew >/dev/null 2>&1; then
+            log "installing protoc via Homebrew (needed for context memory / lancedb)…"
+            run brew install protobuf
+        else
+            warn "Homebrew not found — install protoc manually if you want context memory (brew install protobuf)"
+        fi
         return
     fi
 
@@ -77,26 +85,29 @@ install_system_packages() {
         die "unsupported OS '$os' — on Windows install the MSVC Build Tools and rustup manually"
     fi
 
-    # All packages come from the distro's stable repositories.
+    # All packages come from the distro's stable repositories. protoc +
+    # protobuf dev headers are needed at build time by lancedb (context
+    # memory) — on Fedora/RHEL the well-known .proto includes ship in a
+    # separate protobuf-devel package from the protoc binary itself.
     if command -v apt-get >/dev/null 2>&1; then
         log "installing packages with apt (Debian/Ubuntu)…"
         run $SUDO apt-get update -qq
         run $SUDO apt-get install -y --no-install-recommends \
-            build-essential pkg-config libfontconfig1-dev curl ca-certificates
+            build-essential pkg-config libfontconfig1-dev protobuf-compiler curl ca-certificates
     elif command -v dnf >/dev/null 2>&1; then
         log "installing packages with dnf (Fedora/RHEL)…"
-        run $SUDO dnf install -y gcc gcc-c++ make pkgconf-pkg-config fontconfig-devel curl ca-certificates
+        run $SUDO dnf install -y gcc gcc-c++ make pkgconf-pkg-config fontconfig-devel protobuf-compiler protobuf-devel curl ca-certificates
     elif command -v pacman >/dev/null 2>&1; then
         log "installing packages with pacman (Arch)…"
-        run $SUDO pacman -S --needed --noconfirm base-devel pkgconf fontconfig curl ca-certificates
+        run $SUDO pacman -S --needed --noconfirm base-devel pkgconf fontconfig protobuf curl ca-certificates
     elif command -v zypper >/dev/null 2>&1; then
         log "installing packages with zypper (openSUSE)…"
-        run $SUDO zypper --non-interactive install gcc gcc-c++ make pkg-config fontconfig-devel curl ca-certificates
+        run $SUDO zypper --non-interactive install gcc gcc-c++ make pkg-config fontconfig-devel protobuf-devel curl ca-certificates
     elif command -v apk >/dev/null 2>&1; then
         log "installing packages with apk (Alpine)…"
-        run $SUDO apk add --no-cache build-base pkgconf fontconfig-dev curl ca-certificates
+        run $SUDO apk add --no-cache build-base pkgconf fontconfig-dev protobuf-dev curl ca-certificates
     else
-        die "no supported package manager found (apt/dnf/pacman/zypper/apk) — install a C compiler, pkg-config and fontconfig dev headers manually"
+        die "no supported package manager found (apt/dnf/pacman/zypper/apk) — install a C compiler, pkg-config, fontconfig dev headers and protoc manually"
     fi
 }
 
@@ -156,6 +167,12 @@ verify() {
         else
             warn "pkg-config cannot find fontconfig — GUI build will fail"; failures=1
         fi
+    fi
+
+    if command -v protoc >/dev/null 2>&1; then
+        log "protoc: $(protoc --version)"
+    else
+        warn "protoc not found — lancedb (context memory) will fail to build"; failures=1
     fi
 
     if command -v rustc >/dev/null 2>&1; then
